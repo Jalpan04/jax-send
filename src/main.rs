@@ -2,12 +2,14 @@ mod config;
 mod dialogs;
 mod network;
 mod protocol;
+mod tls;
 
 use config::{load_config, save_config, AppConfig};
 use dialogs::{collect_files_in_dir, pick_files_native, pick_folder_native};
 use network::{send_items_to_target, start_network_services, SharedNetworkState};
 use protocol::{
-    format_bytes, generate_id, guess_mime, DeviceType, QuickSaveMode, SelectedItem, TransferStatus,
+    format_bytes, generate_id, guess_mime, DeviceType, ProtocolType, QuickSaveMode, SelectedItem,
+    TransferStatus,
 };
 use serde::Deserialize;
 use std::net::UdpSocket;
@@ -53,6 +55,7 @@ enum IpcCmd {
     SetSaveToHistory { enabled: bool },
     SetPort { port: u16 },
     SetMulticast { addr: String },
+    SetProtocol { protocol: String },
     OpenFile { path: String },
     ShowInFolder { path: String },
 }
@@ -116,6 +119,7 @@ fn build_state_json(
                 "fileCount": r.files.len(),
                 "totalSize": format_bytes(r.total_size),
                 "pct": pct.min(100),
+                "textPreview": r.text_preview,
                 "status": status,
             })
         })
@@ -132,6 +136,7 @@ fn build_state_json(
                 "size": format_bytes(h.size),
                 "peer": h.sender_alias,
                 "savedPath": h.saved_path.as_ref().map(|p| p.display().to_string()),
+                "textPreview": h.text_preview,
             })
         })
         .collect();
@@ -280,6 +285,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cfg.device_type,
         cfg.port,
         cfg.multicast_addr.clone(),
+        cfg.protocol,
         cfg.quick_save,
         cfg.save_dir.clone(),
         cfg.save_to_history,
@@ -310,10 +316,58 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window = wb.build(&event_loop)?;
 
     let ipc_proxy = proxy.clone();
+    let dnd_items = selected_items.clone();
+    let dnd_state = state.clone();
+    let dnd_proxy = proxy.clone();
     let webview = WebViewBuilder::new()
         .with_html(UI_HTML)
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::IpcMessage(req.body().to_string()));
+        })
+        .with_drag_drop_handler(move |event| {
+            if let wry::DragDropEvent::Drop { paths, .. } = event {
+                let mut added = 0usize;
+                let mut guard = dnd_items.lock().unwrap();
+                for path in paths {
+                    if path.is_dir() {
+                        for (name, fpath, size) in collect_files_in_dir(&path) {
+                            let mime_type = guess_mime(&name);
+                            guard.push(SelectedItem {
+                                id: generate_id(10),
+                                name,
+                                path: Some(fpath),
+                                text_content: None,
+                                size,
+                                mime_type,
+                            });
+                            added += 1;
+                        }
+                    } else if path.is_file() {
+                        let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("file")
+                            .to_string();
+                        let mime_type = guess_mime(&name);
+                        guard.push(SelectedItem {
+                            id: generate_id(10),
+                            name,
+                            path: Some(path),
+                            text_content: None,
+                            size,
+                            mime_type,
+                        });
+                        added += 1;
+                    }
+                }
+                drop(guard);
+                if added > 0 {
+                    dnd_state.set_status(format!("Added {} dropped item(s) to Send", added));
+                    let _ = dnd_proxy.send_event(UserEvent::RefreshUi);
+                }
+            }
+            true
         })
         .build(&window)?;
 
@@ -548,6 +602,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             } else {
                                 state.set_status("Invalid IPv4 multicast address");
                             }
+                        }
+                        IpcCmd::SetProtocol { protocol } => {
+                            let proto = if protocol.eq_ignore_ascii_case("http") {
+                                ProtocolType::Http
+                            } else {
+                                ProtocolType::Https
+                            };
+                            state.inner.lock().unwrap().protocol = proto;
+                            let mut c = cfg.lock().unwrap();
+                            c.protocol = proto;
+                            save_config(&c);
+                            state.announce_once();
+                            state.set_status(format!("Protocol set to {}", proto.as_str().to_uppercase()));
                         }
                         IpcCmd::OpenFile { path } => {
                             #[cfg(target_os = "windows")]

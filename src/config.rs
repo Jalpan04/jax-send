@@ -1,5 +1,6 @@
 use crate::protocol::{
-    generate_alias, generate_id, DeviceType, QuickSaveMode, DEFAULT_MULTICAST_ADDR, DEFAULT_PORT,
+    generate_alias, generate_id, DeviceType, ProtocolType, QuickSaveMode, DEFAULT_MULTICAST_ADDR,
+    DEFAULT_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ pub struct AppConfig {
     pub save_to_history: bool,
     pub port: u16,
     pub multicast_addr: String,
+    pub protocol: ProtocolType,
     pub favorites: Vec<String>,
 }
 
@@ -35,6 +37,7 @@ impl Default for AppConfig {
             save_to_history: true,
             port: DEFAULT_PORT,
             multicast_addr: DEFAULT_MULTICAST_ADDR.to_string(),
+            protocol: ProtocolType::Https,
             favorites: Vec::new(),
         }
     }

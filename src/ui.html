@@ -349,7 +349,7 @@
 
         <div style="text-align:center; margin-top:22px;">
           <div class="accent-link" onclick="sendCmd({cmd:'scan'})">Refresh Discovery</div>
-          <div class="muted" style="margin-top:10px;">Ensure both devices are on the same local network (HTTP mode).</div>
+          <div class="muted" style="margin-top:10px;">Tip: Drop files or folders anywhere onto the window to add them.</div>
         </div>
       </div>
     </section>
@@ -426,7 +426,10 @@
           </div>
           <div class="setting-row">
             <span>Protocol</span>
-            <button class="pill-ctl" id="settings-protocol" disabled>HTTP (v2.1)</button>
+            <select id="settings-protocol" style="width:160px; text-align:center;" onchange="sendCmd({cmd:'set_protocol', protocol:this.value})">
+              <option value="HTTPS">HTTPS (TLS)</option>
+              <option value="HTTP">HTTP</option>
+            </select>
           </div>
         </div>
 
@@ -678,13 +681,13 @@
     const mcastEl = document.getElementById('settings-mcast');
     if (document.activeElement !== mcastEl) mcastEl.value = s.multicastAddr;
     document.getElementById('settings-devicetype').value = s.deviceType;
-    document.getElementById('settings-protocol').textContent = `${s.protocol} (v2.1)`;
+    document.getElementById('settings-protocol').value = s.protocol;
 
     const incomingKey = JSON.stringify(s.incoming);
     if (incomingKey !== lastIncomingKey) {
       lastIncomingKey = incomingKey;
       const incEl = document.getElementById('incoming-list');
-      incEl.innerHTML = s.incoming.map(r => {
+      incEl.innerHTML = s.incoming.map((r, idx) => {
         let actions = `<span class="muted">${esc(r.status)}</span>`;
         if (r.status === 'pending') {
           actions = `<button class="btn btn-primary" onclick="sendCmd({cmd:'respond_request', session_id:'${esc(r.sessionId)}', accept:true})">Accept</button>
@@ -697,7 +700,10 @@
         const bar = r.status === 'in_progress'
           ? `<div class="progress-track"><div class="progress-fill" style="width:${r.pct}%"></div></div>`
           : '';
-        return `<div class="card"><div class="row"><div><strong>${esc(r.senderAlias)}</strong> <span class="muted">(${esc(r.senderIp)})</span><div class="muted">${r.fileCount} file(s) - ${esc(r.totalSize)}</div></div><div style="display:flex;gap:6px;">${actions}</div></div>${bar}</div>`;
+        const preview = r.textPreview
+          ? `<div style="margin-top:8px; padding:8px 10px; background:var(--control); border-radius:8px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left;"><span class="muted" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.textPreview)}</span><button class="btn" style="padding:4px 10px; font-size:11.5px;" onclick="copyIncomingText(${idx})">Copy</button></div>`
+          : '';
+        return `<div class="card"><div class="row"><div><strong>${esc(r.senderAlias)}</strong> <span class="muted">(${esc(r.senderIp)})</span><div class="muted">${r.fileCount} file(s) - ${esc(r.totalSize)}</div></div><div style="display:flex;gap:6px;">${actions}</div></div>${preview}${bar}</div>`;
       }).join('');
     }
 
@@ -709,11 +715,14 @@
         histEl.innerHTML = `<div class="muted">No transfers in this session yet.</div>`;
       } else {
         histEl.innerHTML = s.history.map((h, idx) => {
+          const copyBtn = h.textPreview
+            ? `<button class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="copyHistoryText(${idx})">Copy</button>`
+            : '';
           const pathBtns = h.savedPath
             ? `<button class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="openHistoryPath(${idx}, false)">Open</button>
                <button class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="openHistoryPath(${idx}, true)">Folder</button>`
             : '';
-          return `<div class="card" style="padding:10px;"><div class="row"><div><span class="badge">${esc(h.direction)}</span> <strong>${esc(h.fileName)}</strong><div class="muted" style="margin-top:3px;">${esc(h.peer)} - ${esc(h.size)}</div></div><div style="display:flex;gap:6px;">${pathBtns}</div></div></div>`;
+          return `<div class="card" style="padding:10px;"><div class="row"><div><span class="badge">${esc(h.direction)}</span> <strong>${esc(h.fileName)}</strong><div class="muted" style="margin-top:3px;">${esc(h.peer)} - ${esc(h.size)}</div></div><div style="display:flex;gap:6px;">${copyBtn}${pathBtns}</div></div></div>`;
         }).join('');
       }
     }
@@ -772,6 +781,20 @@
     const p = currentState.history[idx].savedPath;
     if (!p) return;
     sendCmd({cmd: inFolder ? 'show_in_folder' : 'open_file', path: p});
+  }
+
+  async function copyIncomingText(idx) {
+    if (!currentState || !currentState.incoming[idx]) return;
+    const txt = currentState.incoming[idx].textPreview;
+    if (!txt) return;
+    try { await navigator.clipboard.writeText(txt); showToast('Copied text to clipboard'); } catch (_) {}
+  }
+
+  async function copyHistoryText(idx) {
+    if (!currentState || !currentState.history[idx]) return;
+    const txt = currentState.history[idx].textPreview;
+    if (!txt) return;
+    try { await navigator.clipboard.writeText(txt); showToast('Copied text to clipboard'); } catch (_) {}
   }
 </script>
 </body>

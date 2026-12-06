@@ -172,6 +172,7 @@ pub struct IncomingRequest {
     pub total_size: u64,
     pub received_bytes: u64,
     pub status: TransferStatus,
+    pub text_preview: Option<String>,
     pub timestamp: String,
 }
 
@@ -182,6 +183,7 @@ pub struct HistoryEntry {
     pub size: u64,
     pub direction: &'static str,
     pub saved_path: Option<std::path::PathBuf>,
+    pub text_preview: Option<String>,
     pub timestamp: String,
 }
 

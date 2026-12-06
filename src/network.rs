@@ -4,10 +4,13 @@ use crate::protocol::{
     QuickSaveMode, SelectedItem, TransferStatus, MULTICAST_INTERVAL_SECS, PEER_EXPIRY_SECS,
     PROTOCOL_VERSION,
 };
+use crate::tls::build_tls_configs;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,6 +39,7 @@ pub struct NetworkInner {
     pub status_message: String,
     pub status_seq: u64,
     pub send_progress: Option<(String, f32)>,
+    pub client_tls: Option<Arc<ClientConfig>>,
 }
 
 pub struct PendingSession {
@@ -53,6 +57,7 @@ impl SharedNetworkState {
         device_type: DeviceType,
         port: u16,
         multicast_addr: String,
+        protocol: ProtocolType,
         quick_save: QuickSaveMode,
         save_dir: PathBuf,
         save_to_history: bool,
@@ -66,7 +71,7 @@ impl SharedNetworkState {
                 fingerprint,
                 port,
                 multicast_addr,
-                protocol: ProtocolType::Http,
+                protocol,
                 quick_save,
                 save_dir,
                 save_to_history,
@@ -79,6 +84,7 @@ impl SharedNetworkState {
                 status_message: "Ready on local network".to_string(),
                 status_seq: 0,
                 send_progress: None,
+                client_tls: None,
             })),
         }
     }
@@ -128,7 +134,6 @@ impl SharedNetworkState {
         };
         if let Ok(mcast_ip) = mcast.parse::<Ipv4Addr>() {
             let target = SocketAddr::new(IpAddr::V4(mcast_ip), port);
-            // Send via the active local interface first so Windows doesn't route out virtual NICs
             if let Ok(lip) = local_ip.parse::<Ipv4Addr>() {
                 if !lip.is_loopback() {
                     if let Ok(sock) = UdpSocket::bind(SocketAddr::new(IpAddr::V4(lip), 0)) {
@@ -242,6 +247,18 @@ fn now_timestamp() -> String {
 }
 
 pub fn start_network_services(state: SharedNetworkState) {
+    let server_tls: Option<Arc<ServerConfig>> = match build_tls_configs() {
+        Ok((srv, cli)) => {
+            state.inner.lock().unwrap().client_tls = Some(cli);
+            Some(srv)
+        }
+        Err(e) => {
+            state.set_status(format!("TLS init fallback to HTTP: {}", e));
+            state.inner.lock().unwrap().protocol = ProtocolType::Http;
+            None
+        }
+    };
+
     // 1. Multicast listener thread
     let listener_state = state.clone();
     std::thread::spawn(move || {
@@ -304,33 +321,129 @@ pub fn start_network_services(state: SharedNetworkState) {
         std::thread::sleep(Duration::from_secs(MULTICAST_INTERVAL_SECS));
     });
 
-    // 3. Multi-threaded HTTP v2 server
+    // 3. Multi-threaded HTTP / HTTPS v2 server (auto-detects TLS 0x16 vs plain HTTP)
     let http_state = state.clone();
     std::thread::spawn(move || {
         let port = http_state.inner.lock().unwrap().port;
-        let server = match tiny_http::Server::http(format!("0.0.0.0:{}", port)) {
-            Ok(s) => s,
+        let listener = match TcpListener::bind(format!("0.0.0.0:{}", port)) {
+            Ok(l) => l,
             Err(e) => {
-                http_state.set_status(format!("HTTP server port {} unavailable: {}", port, e));
+                http_state.set_status(format!("Server port {} unavailable: {}", port, e));
                 return;
             }
         };
-        for request in server.incoming_requests() {
+        for incoming in listener.incoming() {
+            let Ok(stream) = incoming else { continue };
             let req_state = http_state.clone();
+            let tls_cfg = server_tls.clone();
             std::thread::spawn(move || {
-                handle_http_request(req_state, request);
+                let remote_ip = stream
+                    .peer_addr()
+                    .map(|a| a.ip())
+                    .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
+
+                let mut first = [0u8; 1];
+                let is_tls = stream.peek(&mut first).map(|n| n == 1 && first[0] == 0x16).unwrap_or(false);
+                if is_tls {
+                    if let Some(cfg) = tls_cfg {
+                        if let Ok(conn) = ServerConnection::new(cfg) {
+                            let mut tls_stream = StreamOwned::new(conn, stream);
+                            handle_http_stream(&req_state, &mut tls_stream, remote_ip);
+                        }
+                    }
+                } else {
+                    let mut plain = stream;
+                    handle_http_stream(&req_state, &mut plain, remote_ip);
+                }
             });
         }
     });
 }
 
-fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::Request) {
-    let url = request.url().to_string();
-    let method = request.method().as_str().to_string();
-    let remote_ip = request
-        .remote_addr()
-        .map(|a| a.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+fn send_http_response<W: Write>(
+    writer: &mut W,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+) {
+    let header = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status,
+        reason,
+        content_type,
+        body.len()
+    );
+    let _ = writer.write_all(header.as_bytes());
+    let _ = writer.write_all(body);
+    let _ = writer.flush();
+}
+
+fn read_exact_body<R: BufRead>(
+    reader: &mut R,
+    content_length: Option<usize>,
+    is_chunked: bool,
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    if is_chunked {
+        loop {
+            let mut size_line = String::new();
+            if reader.read_line(&mut size_line).unwrap_or(0) == 0 {
+                break;
+            }
+            let hex = size_line.split(';').next().unwrap_or("").trim();
+            let sz = usize::from_str_radix(hex, 16).unwrap_or(0);
+            if sz == 0 {
+                break;
+            }
+            let mut chunk = vec![0u8; sz];
+            if reader.read_exact(&mut chunk).is_err() {
+                break;
+            }
+            body.extend_from_slice(&chunk);
+            let mut crlf = String::new();
+            let _ = reader.read_line(&mut crlf);
+        }
+    } else if let Some(len) = content_length {
+        body.resize(len, 0);
+        let _ = reader.read_exact(&mut body);
+    }
+    body
+}
+
+fn handle_http_stream<S: Read + Write>(
+    http_state: &SharedNetworkState,
+    stream: &mut S,
+    remote_ip: IpAddr,
+) {
+    let mut reader = BufReader::new(stream);
+    let mut request_line = String::new();
+    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let url = parts.next().unwrap_or("").to_string();
+
+    let mut content_length: Option<usize> = None;
+    let mut is_chunked = false;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if key == "content-length" {
+                content_length = val.parse::<usize>().ok();
+            } else if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
+            }
+        }
+    }
 
     if method == "GET" && url.starts_with("/api/localsend/v2/info") {
         let info = {
@@ -344,15 +457,11 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                 download: false,
             }
         };
-        let body = serde_json::to_string(&info).unwrap_or_default();
-        let resp = tiny_http::Response::from_string(body).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
-        );
-        let _ = request.respond(resp);
+        let body = serde_json::to_vec(&info).unwrap_or_default();
+        send_http_response(reader.get_mut(), 200, "OK", "application/json", &body);
     } else if method == "POST" && url.starts_with("/api/localsend/v2/register") {
-        let mut content = String::new();
-        let _ = request.as_reader().read_to_string(&mut content);
-        if let Ok(ann) = serde_json::from_str::<MulticastAnnouncement>(&content) {
+        let body_bytes = read_exact_body(&mut reader, content_length, is_chunked);
+        if let Ok(ann) = serde_json::from_slice::<MulticastAnnouncement>(&body_bytes) {
             let mut g = http_state.inner.lock().unwrap();
             if ann.fingerprint != g.fingerprint {
                 let is_fav = g.favorites.contains(&ann.fingerprint);
@@ -383,22 +492,25 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                 download: false,
             }
         };
-        let body = serde_json::to_string(&info).unwrap_or_default();
-        let resp = tiny_http::Response::from_string(body).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
-        );
-        let _ = request.respond(resp);
+        let body = serde_json::to_vec(&info).unwrap_or_default();
+        send_http_response(reader.get_mut(), 200, "OK", "application/json", &body);
     } else if method == "POST" && url.starts_with("/api/localsend/v2/prepare-upload") {
-        let mut content = String::new();
-        let _ = request.as_reader().read_to_string(&mut content);
-        if let Ok(req_dto) = serde_json::from_str::<PrepareUploadRequestDto>(&content) {
+        let body_bytes = read_exact_body(&mut reader, content_length, is_chunked);
+        if let Ok(req_dto) = serde_json::from_slice::<PrepareUploadRequestDto>(&body_bytes) {
             let session_id = generate_id(16);
             let mut tokens = HashMap::new();
             let mut file_list = Vec::new();
             let mut total_size = 0u64;
+            let mut text_preview: Option<String> = None;
+
             for (fid, fdto) in &req_dto.files {
                 tokens.insert(fid.clone(), generate_id(24));
                 total_size += fdto.size;
+                if text_preview.is_none() && fdto.file_type == "text/plain" {
+                    if let Some(ref p) = fdto.preview {
+                        text_preview = Some(p.clone());
+                    }
+                }
                 file_list.push(fdto.clone());
             }
 
@@ -436,6 +548,7 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                         } else {
                             TransferStatus::PendingApproval
                         },
+                        text_preview,
                         timestamp: now_timestamp(),
                     },
                 );
@@ -463,12 +576,8 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                     session_id,
                     files: tokens,
                 };
-                let body = serde_json::to_string(&resp_dto).unwrap_or_default();
-                let resp = tiny_http::Response::from_string(body).with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-                        .unwrap(),
-                );
-                let _ = request.respond(resp);
+                let body = serde_json::to_vec(&resp_dto).unwrap_or_default();
+                send_http_response(reader.get_mut(), 200, "OK", "application/json", &body);
             } else {
                 let mut g = http_state.inner.lock().unwrap();
                 if let Some(req) = g
@@ -482,13 +591,15 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                 }
                 g.pending_sessions.remove(&session_id);
                 drop(g);
-                let _ = request.respond(
-                    tiny_http::Response::from_string("Declined").with_status_code(403),
-                );
+                send_http_response(reader.get_mut(), 403, "Forbidden", "text/plain", b"Declined");
             }
         } else {
-            let _ = request.respond(
-                tiny_http::Response::from_string("Bad Request").with_status_code(400),
+            send_http_response(
+                reader.get_mut(),
+                400,
+                "Bad Request",
+                "text/plain",
+                b"Bad Request",
             );
         }
     } else if method == "POST" && url.starts_with("/api/localsend/v2/upload") {
@@ -512,6 +623,7 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                             g.save_dir.clone(),
                             f.file_name.clone(),
                             f.size,
+                            f.file_type.clone(),
                             s.sender_alias.clone(),
                         )
                     })
@@ -521,7 +633,7 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
             })
         };
 
-        if let Some((save_dir, file_name, file_size, sender_alias)) = target_info {
+        if let Some((save_dir, file_name, file_size, file_type, sender_alias)) = target_info {
             let _ = std::fs::create_dir_all(&save_dir);
             let safe_name = Path::new(&file_name)
                 .file_name()
@@ -535,18 +647,26 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                 .to_string();
 
             if let Ok(mut out) = File::create(&dest) {
+                let mut remaining = content_length.unwrap_or(file_size as usize);
                 let mut buf = [0u8; 65536];
-                let reader = request.as_reader();
                 let mut chunk_since_update = 0u64;
                 let mut write_err = None;
-                loop {
-                    match reader.read(&mut buf) {
+                let mut text_buf = Vec::new();
+                let capture_text = file_type == "text/plain" && remaining <= 65_536;
+
+                while remaining > 0 {
+                    let to_read = remaining.min(buf.len());
+                    match reader.read(&mut buf[..to_read]) {
                         Ok(0) => break,
                         Ok(n) => {
                             if let Err(e) = out.write_all(&buf[..n]) {
                                 write_err = Some(e.to_string());
                                 break;
                             }
+                            if capture_text {
+                                text_buf.extend_from_slice(&buf[..n]);
+                            }
+                            remaining -= n;
                             chunk_since_update += n as u64;
                             if chunk_since_update >= 262_144 {
                                 let mut g = http_state.inner.lock().unwrap();
@@ -578,11 +698,21 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                     }
                     drop(g);
                     http_state.set_status(format!("Receive failed: {}", err));
-                    let _ = request.respond(
-                        tiny_http::Response::from_string("Write Error").with_status_code(500),
+                    send_http_response(
+                        reader.get_mut(),
+                        500,
+                        "Internal Server Error",
+                        "text/plain",
+                        b"Write Error",
                     );
                     return;
                 }
+
+                let text_preview = if capture_text && !text_buf.is_empty() {
+                    String::from_utf8(text_buf).ok()
+                } else {
+                    None
+                };
 
                 let mut g = http_state.inner.lock().unwrap();
                 if let Some(req) = g
@@ -591,6 +721,9 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                     .find(|r| r.session_id == session_id)
                 {
                     req.received_bytes += chunk_since_update;
+                    if req.text_preview.is_none() {
+                        req.text_preview = text_preview.clone();
+                    }
                     if req.received_bytes >= req.total_size {
                         req.status = TransferStatus::Completed;
                     }
@@ -604,23 +737,26 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                             size: file_size,
                             direction: "Received",
                             saved_path: Some(dest),
+                            text_preview,
                             timestamp: now_timestamp(),
                         },
                     );
                 }
                 drop(g);
                 http_state.set_status(format!("Received {} from {}", final_name, sender_alias));
-                let _ = request.respond(tiny_http::Response::from_string("OK"));
+                send_http_response(reader.get_mut(), 200, "OK", "text/plain", b"OK");
             } else {
                 http_state.set_status(format!("Could not create file in {}", save_dir.display()));
-                let _ = request.respond(
-                    tiny_http::Response::from_string("Write Error").with_status_code(500),
+                send_http_response(
+                    reader.get_mut(),
+                    500,
+                    "Internal Server Error",
+                    "text/plain",
+                    b"Write Error",
                 );
             }
         } else {
-            let _ = request.respond(
-                tiny_http::Response::from_string("Forbidden").with_status_code(403),
-            );
+            send_http_response(reader.get_mut(), 403, "Forbidden", "text/plain", b"Forbidden");
         }
     } else if method == "POST" && url.starts_with("/api/localsend/v2/cancel") {
         let query = url.split('?').nth(1).unwrap_or("");
@@ -639,13 +775,11 @@ fn handle_http_request(http_state: SharedNetworkState, mut request: tiny_http::R
                 req.status = TransferStatus::Declined;
             }
         }
-        let _ = request.respond(tiny_http::Response::from_string("OK"));
+        send_http_response(reader.get_mut(), 200, "OK", "text/plain", b"OK");
     } else if method == "POST" && url.starts_with("/api/localsend/v2/show") {
-        let _ = request.respond(tiny_http::Response::from_string("OK"));
+        send_http_response(reader.get_mut(), 200, "OK", "text/plain", b"OK");
     } else {
-        let _ = request.respond(
-            tiny_http::Response::from_string("Not Found").with_status_code(404),
-        );
+        send_http_response(reader.get_mut(), 404, "Not Found", "text/plain", b"Not Found");
     }
 }
 
@@ -656,14 +790,14 @@ pub fn send_items_to_target(
     items: Vec<SelectedItem>,
 ) {
     std::thread::spawn(move || {
-        let (info, peer_protocol) = {
+        let (info, peer_protocol, client_tls) = {
             let g = state.inner.lock().unwrap();
             let proto = g
                 .peers
                 .values()
                 .find(|p| p.ip.to_string() == target_ip && p.port == target_port)
                 .map(|p| p.protocol)
-                .unwrap_or(ProtocolType::Http);
+                .unwrap_or(g.protocol);
             (
                 InfoDto {
                     alias: g.alias.clone(),
@@ -674,16 +808,11 @@ pub fn send_items_to_target(
                     download: false,
                 },
                 proto,
+                g.client_tls.clone(),
             )
         };
 
-        if peer_protocol == ProtocolType::Https {
-            state.set_status(format!(
-                "{} uses HTTPS (enable HTTP mode on target or add TLS)",
-                target_ip
-            ));
-            return;
-        }
+        let use_tls = peer_protocol == ProtocolType::Https;
 
         let mut files_map = HashMap::new();
         for item in &items {
@@ -718,6 +847,8 @@ pub fn send_items_to_target(
             "application/json",
             &prep_body,
             Duration::from_secs(65),
+            use_tls,
+            client_tls.as_ref(),
         ) {
             Ok((200..=299, body)) => body,
             Ok((code, body)) => {
@@ -772,6 +903,8 @@ pub fn send_items_to_target(
                                 &mut file,
                                 len,
                                 Duration::from_secs(300),
+                                use_tls,
+                                client_tls.as_ref(),
                                 |chunk_bytes| {
                                     let pct = ((sent_so_far + chunk_bytes) as f32
                                         / total_bytes as f32)
@@ -794,6 +927,8 @@ pub fn send_items_to_target(
                         &mut cursor,
                         bytes.len() as u64,
                         Duration::from_secs(60),
+                        use_tls,
+                        client_tls.as_ref(),
                         |_| {},
                     )
                 } else {
@@ -803,6 +938,8 @@ pub fn send_items_to_target(
                         "application/octet-stream",
                         &[],
                         Duration::from_secs(60),
+                        use_tls,
+                        client_tls.as_ref(),
                     )
                 };
 
@@ -838,6 +975,7 @@ pub fn send_items_to_target(
                             size: item.size,
                             direction: "Sent",
                             saved_path: item.path.clone(),
+                            text_preview: item.text_content.clone(),
                             timestamp: now_timestamp(),
                         },
                     );
@@ -859,6 +997,8 @@ fn http_post_slice(
     content_type: &str,
     body: &[u8],
     timeout: Duration,
+    use_tls: bool,
+    client_tls: Option<&Arc<ClientConfig>>,
 ) -> Result<(u16, Vec<u8>), String> {
     let mut cursor = std::io::Cursor::new(body);
     http_post_reader(
@@ -868,10 +1008,13 @@ fn http_post_slice(
         &mut cursor,
         body.len() as u64,
         timeout,
+        use_tls,
+        client_tls,
         |_| {},
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn http_post_reader<R: Read, F: FnMut(u64)>(
     addr: &str,
     path: &str,
@@ -879,12 +1022,52 @@ fn http_post_reader<R: Read, F: FnMut(u64)>(
     reader: &mut R,
     content_length: u64,
     timeout: Duration,
-    mut on_progress: F,
+    use_tls: bool,
+    client_tls: Option<&Arc<ClientConfig>>,
+    on_progress: F,
 ) -> Result<(u16, Vec<u8>), String> {
-    let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
+    let stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
+    if use_tls {
+        if let Some(cfg) = client_tls {
+            let server_name = ServerName::try_from("localhost").map_err(|e| e.to_string())?;
+            let conn = ClientConnection::new(cfg.clone(), server_name).map_err(|e| e.to_string())?;
+            let mut tls_stream = StreamOwned::new(conn, stream);
+            return http_post_over_stream(
+                &mut tls_stream,
+                addr,
+                path,
+                content_type,
+                reader,
+                content_length,
+                on_progress,
+            );
+        }
+    }
+
+    let mut plain = stream;
+    http_post_over_stream(
+        &mut plain,
+        addr,
+        path,
+        content_type,
+        reader,
+        content_length,
+        on_progress,
+    )
+}
+
+fn http_post_over_stream<S: Read + Write, R: Read, F: FnMut(u64)>(
+    stream: &mut S,
+    addr: &str,
+    path: &str,
+    content_type: &str,
+    reader: &mut R,
+    content_length: u64,
+    mut on_progress: F,
+) -> Result<(u16, Vec<u8>), String> {
     let header = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         path, addr, content_type, content_length
