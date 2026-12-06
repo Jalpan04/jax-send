@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    --bg: #000000;
+    --sidebar: #0c0e11;
+    --card: #111418;
+    --control: #272d35;
+    --control-hover: #323944;
+    --border: #1e232a;
+    --text: #eef1f5;
+    --muted: #8b95a5;
+    --accent: #D62828;
+    --accent-light: #F05454;
+    --accent-dark: #9E1B1B;
+    --accent-soft: rgba(214, 40, 40, 0.24);
+    --danger: #e5534b;
+  }
+  body.light {
+    --bg: #f4f6f8;
+    --sidebar: #ffffff;
+    --card: #ffffff;
+    --control: #e8ecf0;
+    --control-hover: #dce2e8;
+    --border: #dce2e8;
+    --text: #161b20;
+    --muted: #5c6875;
+  }
+  * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    display: flex; height: 100vh; overflow: hidden; user-select: none;
+  }
+  .sidebar {
+    width: 210px; background: var(--sidebar);
+    display: flex; flex-direction: column; padding: 26px 14px 18px;
+    border-right: 1px solid var(--border);
+  }
+  .brand {
+    font-size: 26px; font-weight: 700; letter-spacing: -0.3px;
+    padding: 4px 12px 26px; color: var(--text);
+  }
+  .nav-btn {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    text-align: left; background: transparent; border: none; color: var(--text);
+    padding: 8px 10px; border-radius: 10px; cursor: pointer; margin-bottom: 6px;
+    font-size: 13.5px; font-weight: 500;
+  }
+  .nav-btn:hover { background: rgba(128,128,128,0.1); }
+  .nav-icon {
+    width: 42px; height: 28px; border-radius: 14px;
+    display: grid; place-items: center; transition: background 0.15s;
+  }
+  .nav-btn.active .nav-icon {
+    background: var(--accent-soft); color: var(--accent-light);
+  }
+  .nav-btn.active { font-weight: 600; }
+  .main {
+    flex: 1; position: relative; overflow-y: auto; padding: 20px 32px;
+    display: flex; flex-direction: column;
+  }
+  .top-actions {
+    position: absolute; top: 18px; right: 24px; display: flex; gap: 10px; z-index: 5;
+  }
+  .icon-circle {
+    width: 34px; height: 34px; border-radius: 50%; border: none;
+    background: transparent; color: var(--text); cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .icon-circle:hover { background: var(--control); }
+  #tab-receive {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    justify-content: space-between; padding: 40px 0 14px;
+  }
+  .hero {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center;
+  }
+  .hero-logo-wrap {
+    position: relative; width: 140px; height: 140px;
+    display: grid; place-items: center;
+    animation: logo-float 4.5s ease-in-out infinite;
+    will-change: transform;
+  }
+  .hero-logo-svg {
+    width: 128px; height: 128px; overflow: visible;
+  }
+  .logo-hex-frame {
+    transform-origin: 60px 60px;
+    animation: logo-spin-cw 18s linear infinite;
+    will-change: transform;
+  }
+  .logo-core {
+    transform-origin: 60px 60px;
+    animation: logo-core-breathe 2.8s ease-in-out infinite;
+    will-change: transform;
+  }
+  body.no-animations .hero-logo-wrap,
+  body.no-animations .logo-hex-frame,
+  body.no-animations .logo-core {
+    animation: none !important;
+  }
+  @keyframes logo-float {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-4px); }
+  }
+  @keyframes logo-spin-cw {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  @keyframes logo-core-breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.06); }
+  }
+  .alias { font-size: 34px; font-weight: 400; margin: 18px 0 6px; letter-spacing: -0.3px; }
+  .sub { font-size: 14px; color: var(--muted); }
+  .quicksave-wrap { text-align: center; }
+  .quicksave-label { font-size: 12.5px; color: var(--text); margin-bottom: 8px; }
+  .seg-bar {
+    display: inline-flex; border: 1px solid #444c56; border-radius: 20px; overflow: hidden;
+  }
+  .seg-btn {
+    background: transparent; color: var(--text); border: none;
+    border-right: 1px solid #444c56; padding: 7px 22px; font-size: 13px;
+    cursor: pointer; min-width: 82px;
+  }
+  .seg-btn:last-child { border-right: none; }
+  .seg-btn.active { background: var(--accent); color: #fff; font-weight: 600; }
+  .center-col { width: 100%; max-width: 560px; margin: 18px auto 0; }
+  .section-title { font-size: 15px; font-weight: 600; margin: 16px 0 10px; }
+  .tile-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .tile {
+    background: var(--control); border: none; border-radius: 12px; color: var(--text);
+    padding: 14px 8px; cursor: pointer; display: flex; flex-direction: column;
+    align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500;
+  }
+  .tile:hover { background: var(--control-hover); outline: 1px solid var(--accent); }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 12px;
+  }
+  .peer-card {
+    background: var(--control); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 0; font-size: 13.5px; gap: 12px;
+  }
+  .pill-ctl {
+    background: var(--control); color: var(--text); border: none;
+    border-radius: 10px; padding: 8px 14px; min-width: 140px; text-align: center;
+    font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  .pill-ctl:hover { background: var(--control-hover); }
+  .toggle {
+    width: 140px; height: 34px; background: var(--control); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .toggle-track {
+    width: 44px; height: 24px; border-radius: 12px; background: #14171c;
+    border: 2px solid #6b7280; position: relative; transition: 0.15s;
+  }
+  .toggle-knob {
+    width: 14px; height: 14px; border-radius: 50%; background: #9ca3af;
+    position: absolute; top: 3px; left: 3px; transition: 0.15s;
+  }
+  .toggle.on .toggle-track {
+    background: var(--accent); border-color: var(--accent);
+  }
+  .toggle.on .toggle-knob {
+    background: #fff; left: 23px;
+  }
+  .badge {
+    background: rgba(128,128,128,0.18); color: var(--text); font-size: 11px;
+    padding: 2px 7px; border-radius: 6px; margin-right: 4px;
+  }
+  .btn {
+    background: var(--control); color: var(--text); border: none;
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500;
+  }
+  .btn:hover { background: var(--control-hover); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+  .btn-danger { background: var(--accent-dark); color: #fff; }
+  .btn-fav { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 6px 10px; }
+  .btn-fav.active { border-color: var(--accent); color: var(--accent-light); background: var(--accent-soft); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  input[type="text"], input[type="number"], textarea, select {
+    background: var(--control); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 12px; font-size: 13px; outline: none;
+  }
+  input[type="text"]:focus, input[type="number"]:focus, textarea:focus { border-color: var(--accent); }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .accent-link { color: var(--accent-light); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .hidden { display: none !important; }
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+    display: grid; place-items: center; z-index: 30;
+  }
+  .modal {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px; width: 440px; max-height: 80vh; overflow-y: auto;
+  }
+  .progress-track {
+    width: 100%; height: 6px; border-radius: 999px; background: var(--control);
+    overflow: hidden; margin-top: 8px;
+  }
+  .progress-fill {
+    height: 100%; background: var(--accent-light); transition: width 0.15s ease;
+  }
+  .toast {
+    position: fixed; bottom: 18px; right: 24px; z-index: 40;
+    background: var(--card); color: var(--text); border: 1px solid var(--accent);
+    border-radius: 10px; padding: 10px 14px; font-size: 13px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35); max-width: 360px;
+  }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Jax Send</div>
+    <button class="nav-btn active" onclick="switchTab('receive', this)">
+      <span class="nav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+      </span>
+      <span>Receive</span>
+    </button>
+    <button class="nav-btn" onclick="switchTab('send', this)">
+      <span class="nav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
+      </span>
+      <span>Send</span>
+    </button>
+    <button class="nav-btn" onclick="switchTab('settings', this)">
+      <span class="nav-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </span>
+      <span>Settings</span>
+    </button>
+  </aside>
+
+  <main class="main">
+    <section id="tab-receive">
+      <div class="top-actions">
+        <button class="icon-circle" title="Transfer History" onclick="toggleHistoryModal(true)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+        </button>
+        <button class="icon-circle" title="Device Info" onclick="toggleInfoModal(true)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/><text x="12" y="16" text-anchor="middle" fill="#000" font-size="13" font-weight="bold">i</text></svg>
+        </button>
+      </div>
+
+      <div class="hero">
+        <div class="hero-logo-wrap">
+          <svg class="hero-logo-svg" viewBox="0 0 120 120" aria-label="Jax Send Logo">
+            <defs>
+              <mask id="jax-hex-cut">
+                <rect x="0" y="0" width="120" height="120" fill="#ffffff" />
+                <path d="M51 64 L60 54 L69 64" fill="none" stroke="#000000" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+              </mask>
+            </defs>
+            <g class="logo-hex-frame" fill="none" stroke="var(--accent-light)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M40.5 26.25 L60 15 L79.5 26.25" />
+              <path d="M99 60 L99 82.5 L79.5 93.75" />
+              <path d="M40.5 93.75 L21 82.5 L21 60" />
+            </g>
+            <g class="logo-core">
+              <polygon points="60,36 80.8,48 80.8,72 60,84 39.2,72 39.2,48" fill="var(--accent-light)" mask="url(#jax-hex-cut)" />
+            </g>
+          </svg>
+        </div>
+        <h1 class="alias" id="hero-alias">Jax Send</h1>
+        <div class="sub" id="hero-listen">Listening on 192.168.0.1:53317</div>
+        <div id="hero-id" class="muted" style="margin-top:4px; font-size:13px;">#000</div>
+        <div id="incoming-list" style="width:100%; max-width:460px; margin-top:20px;"></div>
+      </div>
+
+      <div class="quicksave-wrap">
+        <div class="quicksave-label">Quick Save</div>
+        <div class="seg-bar" id="quicksave-pills">
+          <button class="seg-btn active" onclick="sendCmd({cmd:'set_quick_save', mode:'Off'})">Off</button>
+          <button class="seg-btn" onclick="sendCmd({cmd:'set_quick_save', mode:'Favorites'})">Favorites</button>
+          <button class="seg-btn" onclick="sendCmd({cmd:'set_quick_save', mode:'On'})">On</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-send" class="hidden">
+      <div class="center-col">
+        <div id="selection-empty">
+          <div class="section-title" style="margin-top:0">Selection</div>
+          <div class="tile-row">
+            <button class="tile" onclick="sendCmd({cmd:'pick_files'})">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>
+              <span>File</span>
+            </button>
+            <button class="tile" onclick="sendCmd({cmd:'pick_folder'})">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>
+              <span>Folder</span>
+            </button>
+            <button class="tile" onclick="openTextModal()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>
+              <span>Text</span>
+            </button>
+            <button class="tile" onclick="pasteClipboard()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1z"/></svg>
+              <span>Paste</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="selection-card" class="card hidden">
+          <div class="row" style="margin-bottom:8px;">
+            <strong style="font-size:15px;">Selection</strong>
+            <button class="icon-circle" style="width:28px;height:28px;" title="Clear" onclick="sendCmd({cmd:'clear_items'})">&#10005;</button>
+          </div>
+          <div class="muted" id="selection-meta" style="line-height:1.5; margin-bottom:10px;">Files: 0<br/>Size: 0 B</div>
+          <div id="selection-thumbs" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;"></div>
+          <div class="row" style="justify-content:flex-end; gap:14px;">
+            <span class="accent-link" onclick="toggleEditSelection()">Edit</span>
+            <button class="btn btn-primary" style="border-radius:18px; padding:7px 16px;" onclick="sendCmd({cmd:'pick_files'})">+ Add</button>
+          </div>
+          <div id="selection-edit-list" class="hidden" style="margin-top:10px; border-top:1px solid var(--border); padding-top:8px;"></div>
+        </div>
+        <div id="send-progress" class="card hidden"></div>
+
+        <div class="row" style="justify-content:flex-start; gap:14px; margin-top:18px; margin-bottom:10px;">
+          <span class="section-title" style="margin:0">Nearby devices</span>
+          <button class="icon-circle" title="Scan" onclick="sendCmd({cmd:'scan'})">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button class="icon-circle" title="Manual IP" onclick="toggleManualBox()">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+
+        <div id="manual-box" class="card hidden">
+          <div class="row">
+            <input type="text" id="manual-ip" placeholder="192.168.1.x" style="flex:1" />
+            <input type="text" id="manual-port" value="53317" style="width:88px" />
+            <button class="btn btn-primary" id="manual-send-btn" onclick="sendManual()">Send</button>
+          </div>
+        </div>
+
+        <div id="peers-list"></div>
+
+        <div style="text-align:center; margin-top:22px;">
+          <div class="accent-link" onclick="sendCmd({cmd:'scan'})">Refresh Discovery</div>
+          <div class="muted" style="margin-top:10px;">Ensure both devices are on the same local network (HTTP mode).</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="hidden">
+      <div style="text-align:center; font-size:20px; font-weight:500; margin-bottom:16px;">Settings</div>
+      <div class="center-col" style="margin-top:0">
+        <div class="card">
+          <div class="section-title" style="margin-top:0">General</div>
+          <div class="setting-row">
+            <span>Theme</span>
+            <button class="pill-ctl" id="theme-btn" onclick="toggleTheme()">Dark</button>
+          </div>
+          <div class="setting-row">
+            <span>Accent color</span>
+            <select id="settings-color" style="width:140px; text-align:center;" onchange="sendCmd({cmd:'set_accent_color', color:this.value})">
+              <option value="crimson">Crimson</option>
+              <option value="cobalt">Cobalt</option>
+              <option value="emerald">Emerald</option>
+              <option value="amber">Amber</option>
+              <option value="violet">Violet</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Animations</span>
+            <div class="toggle on" id="anim-toggle" onclick="toggleAnimations()"><div class="toggle-track"><div class="toggle-knob"></div></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-top:0">Receive</div>
+          <div class="setting-row">
+            <span>Quick Save</span>
+            <div class="toggle" id="qs-toggle" onclick="toggleQuickSaveOn()"><div class="toggle-track"><div class="toggle-knob"></div></div></div>
+          </div>
+          <div class="setting-row">
+            <span>Quick Save for "Favorites"</span>
+            <div class="toggle" id="qsf-toggle" onclick="toggleQuickSaveFav()"><div class="toggle-track"><div class="toggle-knob"></div></div></div>
+          </div>
+          <div class="setting-row">
+            <span>Save to folder</span>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input type="text" id="settings-savedir" style="width:180px; text-align:left;" onchange="sendCmd({cmd:'set_save_dir', dir:this.value})" />
+              <button class="btn" onclick="sendCmd({cmd:'pick_save_dir'})">Browse</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <span>Save to history</span>
+            <div class="toggle on" id="history-toggle" onclick="toggleSaveToHistory()"><div class="toggle-track"><div class="toggle-knob"></div></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-top:0">Network</div>
+          <div class="setting-row">
+            <span>Device name</span>
+            <input type="text" id="settings-alias" style="width:160px; text-align:center;" onchange="sendCmd({cmd:'set_alias', alias:this.value})" />
+          </div>
+          <div class="setting-row">
+            <span>Device type</span>
+            <select id="settings-devicetype" style="width:160px; text-align:center;" onchange="sendCmd({cmd:'set_device_type', device_type:this.value})">
+              <option value="Desktop">Desktop</option>
+              <option value="Mobile">Mobile</option>
+              <option value="Server">Server</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>Port (restart to apply)</span>
+            <input type="number" id="settings-port" min="1024" max="65535" style="width:160px; text-align:center;" onchange="sendCmd({cmd:'set_port', port:parseInt(this.value,10)||53317})" />
+          </div>
+          <div class="setting-row">
+            <span>Multicast (restart to apply)</span>
+            <input type="text" id="settings-mcast" style="width:160px; text-align:center;" onchange="sendCmd({cmd:'set_multicast', addr:this.value})" />
+          </div>
+          <div class="setting-row">
+            <span>Protocol</span>
+            <button class="pill-ctl" id="settings-protocol" disabled>HTTP (v2.1)</button>
+          </div>
+        </div>
+
+        <div style="text-align:center; padding:14px 0 24px;">
+          <svg width="72" height="72" viewBox="0 0 120 120" aria-label="Jax Send Logo">
+            <defs>
+              <mask id="jax-hex-cut-sm">
+                <rect x="0" y="0" width="120" height="120" fill="#ffffff" />
+                <path d="M51 64 L60 54 L69 64" fill="none" stroke="#000000" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+              </mask>
+            </defs>
+            <g fill="none" stroke="var(--accent-light)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M40.5 26.25 L60 15 L79.5 26.25" />
+              <path d="M99 60 L99 82.5 L79.5 93.75" />
+              <path d="M40.5 93.75 L21 82.5 L21 60" />
+            </g>
+            <polygon points="60,36 80.8,48 80.8,72 60,84 39.2,72 39.2,48" fill="var(--accent-light)" mask="url(#jax-hex-cut-sm)" />
+          </svg>
+          <div style="font-size:22px; font-weight:700; margin-top:6px;">Jax Send</div>
+          <div class="muted" style="margin-top:4px;">Version: 1.0.0</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="status-toast" class="toast hidden"></div>
+
+  <div id="text-modal" class="modal-bg hidden" onclick="if(event.target===this)closeTextModal()">
+    <div class="modal" style="width:360px;">
+      <div style="font-size:18px; font-weight:600; margin-bottom:12px;">Type message</div>
+      <textarea id="text-input" rows="3" style="width:100%; margin-bottom:14px;" placeholder="Enter text to share..."></textarea>
+      <div class="row" style="justify-content:flex-end; gap:14px;">
+        <span class="accent-link" onclick="closeTextModal()">Cancel</span>
+        <button class="btn btn-primary" style="border-radius:18px; padding:8px 20px;" onclick="submitText()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="open-file-modal" class="modal-bg hidden" onclick="if(event.target===this)closeOpenFileModal()">
+    <div class="modal" style="width:360px;">
+      <div style="font-size:18px; font-weight:600; margin-bottom:8px;">File received</div>
+      <div class="muted" style="margin-bottom:18px;">Do you want to open the received file?</div>
+      <div class="row" style="justify-content:flex-end; gap:16px;">
+        <span class="accent-link" onclick="openLastFile()">Open</span>
+        <span class="accent-link" onclick="showLastFolder()">Show in folder</span>
+        <span class="accent-link" onclick="closeOpenFileModal()">Close</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="history-modal" class="modal-bg hidden" onclick="if(event.target===this)toggleHistoryModal(false)">
+    <div class="modal">
+      <div class="row" style="margin-bottom:12px;">
+        <strong style="font-size:16px;">Transfer History</strong>
+        <button class="btn" onclick="toggleHistoryModal(false)">Close</button>
+      </div>
+      <div id="history-list"></div>
+    </div>
+  </div>
+
+  <div id="info-modal" class="modal-bg hidden" onclick="if(event.target===this)toggleInfoModal(false)">
+    <div class="modal">
+      <div class="row" style="margin-bottom:12px;">
+        <strong style="font-size:16px;">Device Info</strong>
+        <button class="btn" onclick="toggleInfoModal(false)">Close</button>
+      </div>
+      <div id="info-body" class="muted" style="line-height:1.8;"></div>
+    </div>
+  </div>
+
+<script>
+  const ACCENT_PALETTE = {
+    crimson: { accent: '#D62828', light: '#F05454', dark: '#9E1B1B', soft: 'rgba(214, 40, 40, 0.24)' },
+    cobalt:  { accent: '#2563EB', light: '#60A5FA', dark: '#1D4ED8', soft: 'rgba(37, 99, 235, 0.24)' },
+    emerald: { accent: '#059669', light: '#34D399', dark: '#047857', soft: 'rgba(5, 150, 105, 0.24)' },
+    amber:   { accent: '#D97706', light: '#FBBF24', dark: '#B45309', soft: 'rgba(217, 119, 6, 0.24)' },
+    violet:  { accent: '#7C3AED', light: '#A78BFA', dark: '#5B21B6', soft: 'rgba(124, 58, 237, 0.24)' }
+  };
+
+  let currentState = null;
+  let initializedState = false;
+  let lastSeenReceived = null;
+  let lastStatusSeq = 0;
+  let toastTimer = null;
+  let lastIncomingKey = '';
+  let lastPeersKey = '';
+  let lastSelectionKey = '';
+  let lastHistoryKey = '';
+
+  function sendCmd(obj) {
+    window.ipc.postMessage(JSON.stringify(obj));
+  }
+
+  function switchTab(name, btn) {
+    document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+    document.getElementById('tab-' + name).classList.remove('hidden');
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  function applyTheme(theme) {
+    const isLight = theme === 'light';
+    document.body.classList.toggle('light', isLight);
+    document.getElementById('theme-btn').textContent = isLight ? 'Light' : 'Dark';
+  }
+
+  function applyAccent(name) {
+    const pal = ACCENT_PALETTE[name] || ACCENT_PALETTE.crimson;
+    const root = document.documentElement.style;
+    root.setProperty('--accent', pal.accent);
+    root.setProperty('--accent-light', pal.light);
+    root.setProperty('--accent-dark', pal.dark);
+    root.setProperty('--accent-soft', pal.soft);
+  }
+
+  function toggleTheme() {
+    const next = document.body.classList.contains('light') ? 'dark' : 'light';
+    applyTheme(next);
+    sendCmd({cmd: 'set_theme', theme: next});
+  }
+
+  function toggleAnimations() {
+    const next = !(currentState ? currentState.animations : true);
+    sendCmd({cmd: 'set_animations', enabled: next});
+  }
+
+  function toggleSaveToHistory() {
+    const next = !(currentState ? currentState.saveToHistory : true);
+    sendCmd({cmd: 'set_save_to_history', enabled: next});
+  }
+
+  function toggleQuickSaveOn() {
+    const next = currentState && currentState.quickSave === 'On' ? 'Off' : 'On';
+    sendCmd({cmd: 'set_quick_save', mode: next});
+  }
+
+  function toggleQuickSaveFav() {
+    const next = currentState && currentState.quickSave === 'Favorites' ? 'Off' : 'Favorites';
+    sendCmd({cmd: 'set_quick_save', mode: next});
+  }
+
+  function toggleManualBox() {
+    document.getElementById('manual-box').classList.toggle('hidden');
+  }
+  function openTextModal() {
+    document.getElementById('text-modal').classList.remove('hidden');
+    document.getElementById('text-input').focus();
+  }
+  function closeTextModal() {
+    document.getElementById('text-modal').classList.add('hidden');
+  }
+  function toggleHistoryModal(show) {
+    document.getElementById('history-modal').classList.toggle('hidden', !show);
+  }
+  function toggleInfoModal(show) {
+    document.getElementById('info-modal').classList.toggle('hidden', !show);
+  }
+  function submitText() {
+    const val = document.getElementById('text-input').value;
+    if (val.trim()) {
+      sendCmd({cmd: 'add_text', text: val});
+      document.getElementById('text-input').value = '';
+    }
+    closeTextModal();
+  }
+  async function pasteClipboard() {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt && txt.trim()) sendCmd({cmd: 'add_text', text: txt});
+      else openTextModal();
+    } catch (_) {
+      openTextModal();
+    }
+  }
+
+  function sendManual() {
+    const ip = document.getElementById('manual-ip').value.trim();
+    const port = parseInt(document.getElementById('manual-port').value.trim(), 10) || 53317;
+    if (ip) sendCmd({cmd: 'send_to_peer', ip, port});
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('status-toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 4200);
+  }
+
+  function toggleEditSelection() {
+    document.getElementById('selection-edit-list').classList.toggle('hidden');
+  }
+  function closeOpenFileModal() {
+    document.getElementById('open-file-modal').classList.add('hidden');
+  }
+  function openLastFile() {
+    if (lastSeenReceived) sendCmd({cmd: 'open_file', path: lastSeenReceived});
+    closeOpenFileModal();
+  }
+  function showLastFolder() {
+    if (lastSeenReceived) sendCmd({cmd: 'show_in_folder', path: lastSeenReceived});
+    closeOpenFileModal();
+  }
+
+  window.updateState = function(s) {
+    currentState = s;
+    applyTheme(s.theme);
+    applyAccent(s.accentColor);
+    document.body.classList.toggle('no-animations', !s.animations);
+    document.getElementById('anim-toggle').classList.toggle('on', s.animations);
+    document.getElementById('history-toggle').classList.toggle('on', s.saveToHistory);
+    document.getElementById('settings-color').value = s.accentColor;
+
+    document.getElementById('hero-alias').textContent = s.alias;
+    document.getElementById('hero-listen').textContent = `Listening on ${s.localIp}:${s.port}`;
+    document.getElementById('hero-id').textContent = `#${s.fingerprint.slice(0,3)}`;
+    document.getElementById('info-body').innerHTML =
+      `Alias: ${esc(s.alias)}<br/>IP: ${esc(s.localIp)}<br/>Port: ${s.port}<br/>ID: #${esc(s.fingerprint)}<br/>Save folder: ${esc(s.saveDir)}`;
+
+    if (s.statusSeq !== lastStatusSeq) {
+      if (initializedState && s.statusMessage) showToast(s.statusMessage);
+      lastStatusSeq = s.statusSeq;
+    }
+
+    if (s.lastReceivedPath && s.lastReceivedPath !== lastSeenReceived) {
+      if (initializedState) {
+        document.getElementById('open-file-modal').classList.remove('hidden');
+      }
+      lastSeenReceived = s.lastReceivedPath;
+    }
+    initializedState = true;
+
+    document.querySelectorAll('#quicksave-pills .seg-btn').forEach(p => {
+      p.classList.toggle('active', p.textContent === s.quickSave);
+    });
+    document.getElementById('qs-toggle').classList.toggle('on', s.quickSave === 'On');
+    document.getElementById('qsf-toggle').classList.toggle('on', s.quickSave === 'Favorites');
+
+    const aliasEl = document.getElementById('settings-alias');
+    if (document.activeElement !== aliasEl) aliasEl.value = s.alias;
+    const dirEl = document.getElementById('settings-savedir');
+    if (document.activeElement !== dirEl) dirEl.value = s.saveDir;
+    const portEl = document.getElementById('settings-port');
+    if (document.activeElement !== portEl) portEl.value = s.port;
+    const mcastEl = document.getElementById('settings-mcast');
+    if (document.activeElement !== mcastEl) mcastEl.value = s.multicastAddr;
+    document.getElementById('settings-devicetype').value = s.deviceType;
+    document.getElementById('settings-protocol').textContent = `${s.protocol} (v2.1)`;
+
+    const incomingKey = JSON.stringify(s.incoming);
+    if (incomingKey !== lastIncomingKey) {
+      lastIncomingKey = incomingKey;
+      const incEl = document.getElementById('incoming-list');
+      incEl.innerHTML = s.incoming.map(r => {
+        let actions = `<span class="muted">${esc(r.status)}</span>`;
+        if (r.status === 'pending') {
+          actions = `<button class="btn btn-primary" onclick="sendCmd({cmd:'respond_request', session_id:'${esc(r.sessionId)}', accept:true})">Accept</button>
+                     <button class="btn btn-danger" onclick="sendCmd({cmd:'respond_request', session_id:'${esc(r.sessionId)}', accept:false})">Decline</button>`;
+        } else if (r.status === 'completed') {
+          actions = `<span class="badge">Completed</span>`;
+        } else if (r.status === 'in_progress') {
+          actions = `<span class="badge">${r.pct}%</span>`;
+        }
+        const bar = r.status === 'in_progress'
+          ? `<div class="progress-track"><div class="progress-fill" style="width:${r.pct}%"></div></div>`
+          : '';
+        return `<div class="card"><div class="row"><div><strong>${esc(r.senderAlias)}</strong> <span class="muted">(${esc(r.senderIp)})</span><div class="muted">${r.fileCount} file(s) - ${esc(r.totalSize)}</div></div><div style="display:flex;gap:6px;">${actions}</div></div>${bar}</div>`;
+      }).join('');
+    }
+
+    const historyKey = JSON.stringify(s.history);
+    if (historyKey !== lastHistoryKey) {
+      lastHistoryKey = historyKey;
+      const histEl = document.getElementById('history-list');
+      if (s.history.length === 0) {
+        histEl.innerHTML = `<div class="muted">No transfers in this session yet.</div>`;
+      } else {
+        histEl.innerHTML = s.history.map((h, idx) => {
+          const pathBtns = h.savedPath
+            ? `<button class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="openHistoryPath(${idx}, false)">Open</button>
+               <button class="btn" style="padding:4px 8px;font-size:11.5px;" onclick="openHistoryPath(${idx}, true)">Folder</button>`
+            : '';
+          return `<div class="card" style="padding:10px;"><div class="row"><div><span class="badge">${esc(h.direction)}</span> <strong>${esc(h.fileName)}</strong><div class="muted" style="margin-top:3px;">${esc(h.peer)} - ${esc(h.size)}</div></div><div style="display:flex;gap:6px;">${pathBtns}</div></div></div>`;
+        }).join('');
+      }
+    }
+
+    const selKey = JSON.stringify(s.selectedItems);
+    if (selKey !== lastSelectionKey) {
+      lastSelectionKey = selKey;
+      const emptyEl = document.getElementById('selection-empty');
+      const cardEl = document.getElementById('selection-card');
+      if (s.selectedItems.length === 0) {
+        emptyEl.classList.remove('hidden');
+        cardEl.classList.add('hidden');
+      } else {
+        emptyEl.classList.add('hidden');
+        cardEl.classList.remove('hidden');
+        document.getElementById('selection-meta').innerHTML =
+          `Files: ${s.selectedItems.length}<br/>Size: ${esc(s.selectedTotalSize)}`;
+        document.getElementById('selection-thumbs').innerHTML = s.selectedItems.map(i =>
+          `<div title="${esc(i.name)}" style="width:48px;height:48px;border-radius:10px;background:var(--control);display:grid;place-items:center;">` +
+          (i.isText
+            ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="14" y2="17"/></svg>`
+            : `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>`) +
+          `</div>`
+        ).join('');
+        document.getElementById('selection-edit-list').innerHTML = s.selectedItems.map(i =>
+          `<div class="row" style="margin-bottom:6px;"><div><strong>${esc(i.name)}</strong> <span class="muted">(${esc(i.size)})</span></div><button class="btn" onclick="sendCmd({cmd:'remove_item', id:'${esc(i.id)}'})">Remove</button></div>`
+        ).join('');
+      }
+    }
+
+    const progEl = document.getElementById('send-progress');
+    if (s.sendProgress) {
+      const pct = Math.round(s.sendProgress.pct * 100);
+      progEl.classList.remove('hidden');
+      progEl.innerHTML = `<div class="row"><span>${esc(s.sendProgress.msg)}</span><span>${pct}%</span></div><div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`;
+    } else {
+      progEl.classList.add('hidden');
+    }
+
+    const hasSel = s.selectedItems.length > 0;
+    document.getElementById('manual-send-btn').disabled = !hasSel;
+    const peersKey = JSON.stringify({peers: s.peers, hasSel});
+    if (peersKey !== lastPeersKey) {
+      lastPeersKey = peersKey;
+      const peersEl = document.getElementById('peers-list');
+      if (s.peers.length === 0) {
+        peersEl.innerHTML = `<div class="peer-card"><div class="muted">No nearby devices found yet.</div></div>`;
+      } else {
+        peersEl.innerHTML = s.peers.map(p => `<div class="peer-card"><div class="row"><div style="display:flex;align-items:center;gap:12px;"><span class="badge">${esc(p.deviceType)}</span><div><div style="font-weight:600;font-size:15px;">${esc(p.alias)}</div><div style="margin-top:4px;"><span class="badge">#${esc(p.fingerprint.slice(0,3))}</span><span class="badge">${esc(p.ip)}</span><span class="badge">${esc(p.protocol)}</span></div></div></div><div style="display:flex;gap:8px;align-items:center;"><button class="btn btn-fav ${p.favorite ? 'active' : ''}" onclick="sendCmd({cmd:'toggle_favorite', fingerprint:'${esc(p.fingerprint)}'})">${p.favorite ? 'Favorite' : 'Star'}</button><button class="btn btn-primary" ${hasSel ? '' : 'disabled'} onclick="sendCmd({cmd:'send_to_peer', ip:'${esc(p.ip)}', port:${p.port}})">Send</button></div></div></div>`).join('');
+      }
+    }
+  };
+
+  function openHistoryPath(idx, inFolder) {
+    if (!currentState || !currentState.history[idx]) return;
+    const p = currentState.history[idx].savedPath;
+    if (!p) return;
+    sendCmd({cmd: inFolder ? 'show_in_folder' : 'open_file', path: p});
+  }
+</script>
+</body>
+</html>

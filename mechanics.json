@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "default port",
+      "group": "network",
+      "value": 53317,
+      "unit": "tcp/udp",
+      "source": "app.so string 'default: 53317'"
+    },
+    {
+      "name": "multicast address",
+      "group": "network",
+      "value": "224.0.0.167",
+      "source": "app.so string 'default: 224.0.0.167'"
+    },
+    {
+      "name": "api prefix",
+      "group": "protocol",
+      "value": "/api/localsend/v2",
+      "source": "app.so strings '/api/localsend/v2/*'"
+    },
+    {
+      "name": "quick save default",
+      "group": "receive",
+      "value": "off",
+      "estimated": true
+    },
+    {
+      "name": "multicast announce interval",
+      "group": "network",
+      "value": 5,
+      "unit": "seconds",
+      "estimated": true
+    },
+    {
+      "name": "peer expiry timeout",
+      "group": "network",
+      "value": 30,
+      "unit": "seconds",
+      "estimated": true
+    },
+    {
+      "name": "window width",
+      "group": "ui",
+      "value": 920,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "window height",
+      "group": "ui",
+      "value": 640,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "screenshot frames",
+      "group": "cli",
+      "value": 120,
+      "unit": "frames",
+      "estimated": true
+    }
+  ]
+}
